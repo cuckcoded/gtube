@@ -566,3 +566,14 @@ window.compact .player {
   background-color: alpha(white, 0.85);
   color: black;
 }
+
+/* The seek bar's hover preview. */
+.seek-preview {
+  border-radius: 6px;
+}
+.chapter-card {
+  padding: 6px;
+}
+.chapter-thumb {
+  border-radius: 8px;
+}

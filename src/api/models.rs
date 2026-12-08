@@ -127,6 +127,15 @@ pub struct VideoDetails {
     pub comments_count: Option<String>,
     pub comment_sorts: Vec<(String, String)>,
     pub is_live: bool,
+    pub chapters: Vec<Chapter>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chapter {
+    /// Seconds.
+    pub start: f64,
+    pub title: String,
+    pub thumbnail: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]

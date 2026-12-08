@@ -540,10 +540,14 @@ mod seek_imp {
         /// A segment being marked for SponsorBlock: start, and end once set
         /// (until then it follows the playback position).
         pub draft: Cell<Option<(f64, Option<f64>)>>,
+        /// Chapter starts (seconds) and titles.
+        pub chapters: RefCell<Vec<(f64, String)>>,
         pub hover_x: Cell<Option<f64>>,
         pub drag_x: Cell<Option<f64>>,
         pub drag_start: Cell<f64>,
         pub on_seek: RefCell<Option<SeekFn>>,
+        pub storyboard: RefCell<Option<crate::extract::Storyboard>>,
+        pub preview: std::cell::OnceCell<super::Preview>,
     }
 
     #[glib::object_subclass]
@@ -573,25 +577,79 @@ mod seek_imp {
             let dur = self.duration.get();
             let frac = |t: f64| if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
 
-            let bar = |snapshot: &gtk::Snapshot, x0: f32, x1: f32, color: &gdk::RGBA| {
-                if x1 <= x0 {
-                    return;
-                }
-                let r = graphene::Rect::new(x0, y, x1 - x0, bar_h);
-                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(r, bar_h / 2.0));
-                snapshot.append_color(color, &r);
-                snapshot.pop();
+            let pos = match self.drag_x.get() {
+                Some(x) => frac(obj.time_at(x)),
+                None => frac(self.position.get()),
             };
 
+            // Chapters split the bar with small gaps, like youtube.com's.
+            let mut spans = vec![(0.0, w)];
+            if dur > 0.0 {
+                for (start, _) in self.chapters.borrow().iter() {
+                    let x = frac(*start) * w;
+                    let last = spans.last_mut().unwrap();
+                    if x - last.0 > 4.0 && w - x > 4.0 {
+                        last.1 = x - 1.0;
+                        spans.push((x + 1.0, w));
+                    }
+                }
+            }
+            // The chapter under the pointer grows taller.
+            let pointer = self.drag_x.get().or(self.hover_x.get()).map(|x| x as f32);
+            let chaptered = spans.len() > 1;
+            for (x0, x1) in spans {
+                let hovered = chaptered && pointer.is_some_and(|p| p >= x0 - 1.0 && p <= x1 + 1.0);
+                snapshot.push_clip(&graphene::Rect::new(x0, 0.0, x1 - x0, h));
+                self.draw_layers(snapshot, if hovered { 10.0 } else { bar_h }, pos, frac, w);
+                snapshot.pop();
+            }
+            let accent = adw::StyleManager::default().accent_color_rgba();
+            if let Some((s, e)) = self.draft.get()
+                && dur > 0.0
+            {
+                let e = e.unwrap_or(self.position.get());
+                let (a, b) = (frac(s.min(e)) * w, frac(s.max(e)) * w);
+                let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.85);
+                bar(snapshot, a, b.max(a + 2.0), y, bar_h, &white);
+                for x in [a, b] {
+                    let m = graphene::Rect::new((x - 1.0).max(0.0), y - 4.0, 2.0, bar_h + 8.0);
+                    snapshot.append_color(&white, &m);
+                }
+            }
+            if active {
+                let r = 7.0;
+                let c = graphene::Rect::new(pos * w - r, h / 2.0 - r, 2.0 * r, 2.0 * r);
+                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(c, r));
+                snapshot.append_color(&accent, &c);
+                snapshot.pop();
+            }
+        }
+    }
+
+    /// A rounded bar from `x0` to `x1`, `h` high at `y`.
+    fn bar(snapshot: &gtk::Snapshot, x0: f32, x1: f32, y: f32, h: f32, color: &gdk::RGBA) {
+        if x1 <= x0 {
+            return;
+        }
+        let r = graphene::Rect::new(x0, y, x1 - x0, h);
+        snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(r, h / 2.0));
+        snapshot.append_color(color, &r);
+        snapshot.pop();
+    }
+
+    impl SeekBar {
+        /// Trough, buffered and played parts, and SponsorBlock segments.
+        fn draw_layers(&self, snapshot: &gtk::Snapshot, bar_h: f32, pos: f32, frac: impl Fn(f64) -> f32, w: f32) {
+            let obj = self.obj();
+            let h = obj.height() as f32;
+            let y = (h - bar_h) / 2.0;
+            let bar = |snapshot: &gtk::Snapshot, x0: f32, x1: f32, color: &gdk::RGBA| bar(snapshot, x0, x1, y, bar_h, color);
+            let dur = self.duration.get();
             // Trough colors follow the text color: white over video, the
             // theme's foreground on the Music player bar.
             let fg = obj.color();
             let tint = |a: f32| gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), a);
             bar(snapshot, 0.0, w, &tint(0.28));
-            let pos = match self.drag_x.get() {
-                Some(x) => (x as f32 / w).clamp(0.0, 1.0),
-                None => frac(self.position.get()),
-            };
             let buf = frac(self.buffered.get());
             if buf > pos {
                 bar(snapshot, pos * w, buf * w, &tint(0.45));
@@ -617,26 +675,78 @@ mod seek_imp {
                     }
                 }
             }
-            if let Some((s, e)) = self.draft.get()
-                && dur > 0.0
-            {
-                let e = e.unwrap_or(self.position.get());
-                let (a, b) = (frac(s.min(e)) * w, frac(s.max(e)) * w);
-                let white = gdk::RGBA::new(1.0, 1.0, 1.0, 0.85);
-                bar(snapshot, a, b.max(a + 2.0), &white);
-                for x in [a, b] {
-                    let m = graphene::Rect::new((x - 1.0).max(0.0), y - 4.0, 2.0, bar_h + 8.0);
-                    snapshot.append_color(&white, &m);
-                }
-            }
-            if active {
-                let r = 7.0;
-                let c = graphene::Rect::new(pos * w - r, h / 2.0 - r, 2.0 * r, 2.0 * r);
-                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(c, r));
-                snapshot.append_color(&accent, &c);
-                snapshot.pop();
-            }
         }
+    }
+}
+
+/// The frame and time shown above the seek bar while hovering it.
+pub struct Preview {
+    pop: gtk::Popover,
+    frame: SheetFrame,
+    label: gtk::Label,
+    sheet: std::rc::Rc<RefCell<String>>,
+}
+
+// ---------------------------------------------------------------------------
+// SheetFrame: one frame out of a storyboard sheet.
+
+mod frame_imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct SheetFrame {
+        pub sheet: RefCell<Option<gdk::Texture>>,
+        /// The frame's corner in the sheet, and its size.
+        pub at: Cell<(f32, f32)>,
+        pub size: Cell<(i32, i32)>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for SheetFrame {
+        const NAME: &'static str = "GtSheetFrame";
+        type Type = super::SheetFrame;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for SheetFrame {}
+
+    impl WidgetImpl for SheetFrame {
+        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
+            let (w, h) = self.size.get();
+            let n = if orientation == gtk::Orientation::Horizontal { w } else { h };
+            (n, n, -1, -1)
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let Some(tex) = self.sheet.borrow().clone() else { return };
+            let (w, h) = self.size.get();
+            let (x, y) = self.at.get();
+            snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
+            snapshot.append_texture(&tex, &graphene::Rect::new(-x, -y, tex.width() as f32, tex.height() as f32));
+            snapshot.pop();
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct SheetFrame(ObjectSubclass<frame_imp::SheetFrame>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl SheetFrame {
+    fn show(&self, at: (u32, u32), size: (u32, u32)) {
+        let imp = self.imp();
+        imp.at.set((at.0 as f32, at.1 as f32));
+        if imp.size.replace((size.0 as i32, size.1 as i32)) != (size.0 as i32, size.1 as i32) {
+            self.queue_resize();
+        }
+        self.queue_draw();
+    }
+
+    fn set_sheet(&self, tex: Option<&gdk::Texture>) {
+        self.imp().sheet.replace(tex.cloned());
+        self.queue_draw();
     }
 }
 
@@ -758,11 +868,18 @@ impl SeekBar {
                     .filter(|(s, e, _, _)| t >= *s - slack && t <= *e + slack)
                     .min_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
                     .map(|(_, _, _, l)| l.clone());
-                let tip = match seg {
+                let mut tip = match seg {
                     Some(l) => format!("{} • {l}", format_time(t)),
                     None => format_time(t),
                 };
-                o.set_tooltip_text(Some(&tip));
+                if let Some((_, c)) = o.imp().chapters.borrow().iter().rev().find(|(s, _)| *s <= t).filter(|(_, c)| !c.is_empty()) {
+                    tip = format!("{c}\n{tip}");
+                }
+                if o.show_preview(x, t, &tip) {
+                    o.set_tooltip_text(None);
+                } else {
+                    o.set_tooltip_text(Some(&tip));
+                }
                 o.queue_draw();
             }
         ));
@@ -771,6 +888,9 @@ impl SeekBar {
             o,
             move |_| {
                 o.imp().hover_x.set(None);
+                if let Some(p) = o.imp().preview.get() {
+                    p.pop.popdown();
+                }
                 o.queue_draw();
             }
         ));
@@ -778,9 +898,63 @@ impl SeekBar {
         o
     }
 
+    /// Thumbnails for the hover preview (None: just the time, as a tooltip).
+    pub fn set_storyboard(&self, sb: Option<crate::extract::Storyboard>) {
+        if let Some(p) = self.imp().preview.get() {
+            p.pop.popdown();
+        }
+        // The old video's sheets (~1.4 MB each) aren't needed any more.
+        if let Some(old) = self.imp().storyboard.replace(sb).filter(|o| self.imp().storyboard.borrow().as_ref() != Some(o)) {
+            crate::images::forget(&old.sheets);
+        }
+    }
+
+    /// Shows the frame at `t` above `x`; false without a storyboard.
+    fn show_preview(&self, x: f64, t: f64, text: &str) -> bool {
+        let sb = self.imp().storyboard.borrow();
+        let Some((url, fx, fy)) = sb.as_ref().and_then(|s| s.frame(t)) else { return false };
+        let (w, h) = sb.as_ref().map(|s| (s.width as i32, s.height as i32)).unwrap_or_default();
+        let p = self.imp().preview.get_or_init(|| {
+            let frame: SheetFrame = glib::Object::new();
+            frame.set_overflow(gtk::Overflow::Hidden);
+            frame.add_css_class("seek-preview");
+            let label = gtk::Label::new(None);
+            let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            b.append(&frame);
+            b.append(&label);
+            let pop = gtk::Popover::builder().child(&b).autohide(false).has_arrow(false).position(gtk::PositionType::Top).build();
+            pop.set_can_target(false);
+            pop.set_parent(self);
+            let popover = pop.clone();
+            self.connect_destroy(move |_| popover.unparent());
+            Preview { pop, frame, label, sheet: Default::default() }
+        });
+        p.frame.show((fx, fy), (w as u32, h as u32));
+        if *p.sheet.borrow() != url {
+            p.sheet.replace(url.to_string());
+            p.frame.set_sheet(None);
+            let (frame, sheet, want) = (p.frame.downgrade(), p.sheet.clone(), url.to_string());
+            crate::images::load(url, move |tex| {
+                // Only the sheet still wanted: the pointer may have moved on.
+                if let Some(f) = frame.upgrade().filter(|_| *sheet.borrow() == want) {
+                    f.set_sheet(Some(tex));
+                }
+            });
+        }
+        p.label.set_text(text);
+        p.pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, 0, 1, 1)));
+        p.pop.popup();
+        true
+    }
+
+    /// The time at `x`, snapped to a chapter start within a few pixels.
     fn time_at(&self, x: f64) -> f64 {
         let w = self.width().max(1) as f64;
-        (x / w).clamp(0.0, 1.0) * self.imp().duration.get()
+        let dur = self.imp().duration.get();
+        let t = (x / w).clamp(0.0, 1.0) * dur;
+        let slack = 6.0 * dur / w;
+        let near = self.imp().chapters.borrow().iter().map(|c| c.0).filter(|s| (s - t).abs() <= slack).min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()));
+        near.unwrap_or(t)
     }
 
     fn emit_seek(&self, x: f64, final_: bool) {
@@ -806,6 +980,11 @@ impl SeekBar {
 
     pub fn set_segments(&self, segs: Vec<(f64, f64, gdk::RGBA, String)>) {
         self.imp().segments.replace(segs);
+        self.queue_draw();
+    }
+
+    pub fn set_chapters(&self, chapters: Vec<(f64, String)>) {
+        self.imp().chapters.replace(chapters);
         self.queue_draw();
     }
 

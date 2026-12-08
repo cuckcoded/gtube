@@ -24,6 +24,46 @@ pub struct Streams {
     pub heights: Vec<u32>,
     /// The height of the video picked.
     pub height: Option<u32>,
+    pub storyboard: Option<Storyboard>,
+}
+
+/// Thumbnails of the whole video for the seek bar: sheets of `rows` x
+/// `columns` frames, `fps` frames a second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Storyboard {
+    pub sheets: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+    pub rows: u32,
+    pub columns: u32,
+    pub fps: f64,
+}
+
+impl Storyboard {
+    /// The sheet holding the frame at `t` seconds, and the frame's corner in it.
+    pub fn frame(&self, t: f64) -> Option<(&str, u32, u32)> {
+        let per = self.rows * self.columns;
+        if per == 0 || self.fps <= 0.0 || self.sheets.is_empty() {
+            return None;
+        }
+        let i = ((t.max(0.0) * self.fps) as u32).min(self.sheets.len() as u32 * per - 1);
+        let cell = i % per;
+        Some((&self.sheets[(i / per) as usize], cell % self.columns * self.width, cell / self.columns * self.height))
+    }
+}
+
+/// The storyboard with frames closest to 160 pixels wide (youtube.com's).
+fn parse_storyboard(v: &Value) -> Option<Storyboard> {
+    let u = |f: &Value, k: &str| f.get(k).and_then(Value::as_u64).map(|n| n as u32);
+    v.get("formats")?
+        .as_array()?
+        .iter()
+        .filter(|f| f.get("ext").and_then(Value::as_str) == Some("mhtml"))
+        .filter_map(|f| {
+            let sheets = f.get("fragments")?.as_array()?.iter().filter_map(|x| Some(x.get("url")?.as_str()?.to_string())).collect();
+            Some(Storyboard { sheets, width: u(f, "width")?, height: u(f, "height")?, rows: u(f, "rows")?, columns: u(f, "columns")?, fps: f.get("fps")?.as_f64()? })
+        })
+        .min_by_key(|s| s.width.abs_diff(160))
 }
 
 /// A video's subtitles, as yt-dlp lists them.
@@ -155,7 +195,7 @@ pub fn parse(v: &Value) -> Result<Streams> {
     heights.sort_unstable_by(|a, b| b.cmp(a));
     heights.dedup();
     let height = formats.iter().find_map(|f| height(f));
-    Ok(Streams { url, user_agent, available_at, captions: parse_captions(v), heights, height })
+    Ok(Streams { url, user_agent, available_at, captions: parse_captions(v), heights, height, storyboard: parse_storyboard(v) })
 }
 
 /// A subtitle format's URL, if it is one of YouTube's timedtext URLs (yt-dlp
@@ -292,6 +332,19 @@ mod tests {
         let s = parse(&v).unwrap();
         assert_eq!(s.heights, [1080, 360]);
         assert_eq!(s.height, Some(1080));
+    }
+
+    #[test]
+    fn storyboard_frames() {
+        let sb = |w: u32, rows: u32| serde_json::json!({"ext": "mhtml", "width": w, "height": w * 9 / 16, "rows": rows, "columns": rows, "fps": 0.5,
+            "fragments": [{"url": format!("{w}/M0.jpg")}, {"url": format!("{w}/M1.jpg")}]});
+        let v = serde_json::json!({"url": "u", "formats": [sb(80, 10), sb(160, 5), sb(320, 3)]});
+        let s = parse(&v).unwrap().storyboard.unwrap();
+        assert_eq!((s.width, s.sheets.len()), (160, 2));
+        // 0.5 fps: frame 7 (14 s) is the 8th of the first sheet, frame 26 the 2nd of the next.
+        assert_eq!(s.frame(14.5), Some(("160/M0.jpg", 2 * 160, 90)));
+        assert_eq!(s.frame(52.0), Some(("160/M1.jpg", 160, 0)));
+        assert_eq!(s.frame(1e6), Some(("160/M1.jpg", 4 * 160, 4 * 90)));
     }
 
     #[test]

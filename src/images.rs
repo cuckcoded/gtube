@@ -57,6 +57,11 @@ pub fn load(url: &str, f: impl FnOnce(&gdk::Texture) + 'static) {
     });
 }
 
+/// Drops `urls` from the cache (big images only needed for a while).
+pub fn forget(urls: &[String]) {
+    CACHE.with_borrow_mut(|c| urls.iter().for_each(|u| drop(c.remove(u))));
+}
+
 pub fn picture(pic: &gtk::Picture, url: &str) {
     let weak = pic.downgrade();
     load(url, move |t| {

@@ -35,6 +35,9 @@ pub struct WatchPage {
     sb_info: gtk::Label,
     desc: gtk::Label,
     desc_more: gtk::Button,
+    /// "Chapters" and a row of them, under the description.
+    chapters: gtk::Box,
+    chapter_list: gtk::Box,
     comments: Rc<Comments>,
     related: gtk::ListBox,
     related_items: RefCell<Vec<VideoItem>>,
@@ -188,6 +191,16 @@ impl WatchPage {
         desc_card.append(&sb_info);
         desc_card.append(&desc);
         desc_card.append(&desc_more);
+        let chapter_list = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let chapter_scroll = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&chapter_list).build();
+        let chapters = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let chapters_head = gtk::Label::new(Some("Chapters"));
+        chapters_head.add_css_class("heading");
+        chapters_head.set_xalign(0.0);
+        chapters.append(&chapters_head);
+        chapters.append(&chapter_scroll);
+        chapters.set_visible(false);
+        desc_card.append(&chapters);
 
         let comments = Comments::new();
 
@@ -282,6 +295,8 @@ impl WatchPage {
             sb_info,
             desc,
             desc_more,
+            chapters,
+            chapter_list,
             comments,
             related,
             related_items: RefCell::new(Vec::new()),
@@ -459,11 +474,42 @@ impl WatchPage {
         }
     }
 
+    /// One card per chapter (thumbnail, time, title); a click seeks to it.
+    fn show_chapters(&self, chapters: &[Chapter]) {
+        while let Some(c) = self.chapter_list.first_child() {
+            self.chapter_list.remove(&c);
+        }
+        self.chapters.set_visible(!chapters.is_empty());
+        for c in chapters {
+            let pic = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).width_request(160).height_request(90).build();
+            pic.add_css_class("chapter-thumb");
+            pic.set_overflow(gtk::Overflow::Hidden);
+            if let Some(u) = &c.thumbnail {
+                images::picture(&pic, u);
+            }
+            let time = dim(&super::widgets::format_time(c.start));
+            time.add_css_class("caption");
+            let title = gtk::Label::builder().label(&c.title).xalign(0.0).wrap(true).lines(2).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(1).build();
+            let b = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            b.set_size_request(160, -1);
+            b.append(&pic);
+            b.append(&time);
+            b.append(&title);
+            let btn = gtk::Button::builder().child(&b).valign(gtk::Align::Start).tooltip_text(&c.title).build();
+            btn.add_css_class("flat");
+            btn.add_css_class("chapter-card");
+            let start = c.start;
+            btn.connect_clicked(move |_| super::ctx().player.seek_to(start));
+            self.chapter_list.append(&btn);
+        }
+    }
+
     /// Opens `v` (optionally as part of a playlist queue) and shows the page.
     pub fn open(self: &Rc<Self>, v: VideoItem, queue: Option<Queue>, start: f64) {
         self.generation.set(self.generation.get() + 1);
         self.video.replace(Some(v.clone()));
         self.details.replace(None);
+        self.show_chapters(&[]);
         self.page.set_title(if v.title.is_empty() { "Watch" } else { &v.title });
         self.title.set_text(&v.title);
         self.channel_name.set_text(v.channel_name.as_deref().unwrap_or(""));
@@ -624,6 +670,8 @@ impl WatchPage {
         self.meta.set_text(&meta);
         self.details.replace(Some(d.clone()));
         self.show_description(false);
+        self.show_chapters(&d.chapters);
+        super::ctx().player.set_chapters(&d.id, &d.chapters);
         self.subscribed.set(d.subscribed.unwrap_or(false));
         self.update_subscribe();
         self.subscribe_btn.set_visible(!d.channel.id.is_empty());

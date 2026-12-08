@@ -468,7 +468,20 @@ impl Shell {
             let Some(s) = w.upgrade() else { return glib::Propagation::Proceed };
             s.on_key(keyval, state)
         });
+        // The spacebar pauses on release; held, it plays at double speed.
+        key.connect_key_released(|_, keyval, _, _| {
+            let p = super::ctx().player.clone();
+            if keyval == gdk::Key::space && p.hold_release() {
+                p.toggle_pause();
+            }
+        });
         self.window.add_controller(key);
+        // A release in another window never comes back here.
+        self.window.connect_is_active_notify(|win| {
+            if !win.is_active() {
+                super::ctx().player.hold_release();
+            }
+        });
 
         // Window actions (menus, shortcuts; also reachable over D-Bus as
         // org.gtk.Actions on the window object).
@@ -756,7 +769,8 @@ impl Shell {
         }
         let big = matches!(p.mode(), Mode::Docked | Mode::Fullscreen);
         match keyval {
-            gdk::Key::space | gdk::Key::k => p.toggle_pause(),
+            gdk::Key::space => p.hold_press(),
+            gdk::Key::k => p.toggle_pause(),
             gdk::Key::m => p.toggle_mute(),
             gdk::Key::f if big => p.toggle_fullscreen(),
             gdk::Key::i => {

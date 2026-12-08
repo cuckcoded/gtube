@@ -146,6 +146,11 @@ pub struct Player {
     /// The current item's streams were handed to mpv.
     item_started: Cell<bool>,
     speed: Cell<f64>,
+    /// A click on the video or the spacebar is down (see `hold_press`).
+    pressing: Cell<bool>,
+    hold_timer: RefCell<Option<glib::SourceId>>,
+    /// Held: the speed and pause state to go back to on release.
+    held: Cell<Option<(f64, bool)>>,
     /// Bumped for every (re)load so stale yt-dlp results are dropped.
     load_gen: Cell<u64>,
     pending: RefCell<Option<(String, f64)>>,
@@ -621,6 +626,9 @@ impl Player {
             resume_at: Cell::new(None),
             item_started: Cell::new(false),
             speed: Cell::new(1.0),
+            pressing: Cell::new(false),
+            hold_timer: RefCell::new(None),
+            held: Cell::new(None),
             load_gen: Cell::new(0),
             pending: RefCell::new(None),
             gl_failed: Cell::new(false),
@@ -857,7 +865,14 @@ impl Player {
         // Pointer: reveal controls, click to pause, double click for fullscreen
         let motion = gtk::EventControllerMotion::new();
         let wr = w.clone();
-        motion.connect_motion(move |_, _, _| {
+        // GTK repeats the last position when the widget under a still pointer
+        // changes (the controls hiding, the cursor vanishing): not a move.
+        let last = Cell::new((f64::NAN, f64::NAN));
+        motion.connect_motion(move |_, x, y| {
+            let (lx, ly) = last.replace((x, y));
+            if (x - lx).abs() < 1.0 && (y - ly).abs() < 1.0 {
+                return;
+            }
             if let Some(p) = wr.upgrade() {
                 p.show_controls();
             }
@@ -867,24 +882,29 @@ impl Player {
         let click = gtk::GestureClick::new();
         click.set_button(1);
         let wr = w.clone();
+        // Pausing waits for the release: holding plays at double speed instead.
         click.connect_pressed(move |_, n, _, _| {
             let Some(p) = wr.upgrade() else { return };
-            if p.mode.get() == Mode::Compact {
-                return;
-            }
-            p.toggle_pause();
-            if n == 2 && p.mode.get() != Mode::Mini {
+            p.hold_press();
+            if n == 2 && !matches!(p.mode.get(), Mode::Mini | Mode::Compact) {
                 p.toggle_fullscreen();
             }
         });
         let wr = w.clone();
         click.connect_released(move |_, n, _, _| {
             let Some(p) = wr.upgrade() else { return };
-            if p.mode.get() == Mode::Compact {
+            if p.hold_release() {
                 p.toggle_pause();
-                if n == 2 {
-                    p.toggle_fullscreen();
-                }
+            }
+            if n == 2 && p.mode.get() == Mode::Compact {
+                p.toggle_fullscreen();
+            }
+        });
+        // Dragging the compact player (or moving away) ends the press.
+        let wr = w.clone();
+        click.connect_stopped(move |_| {
+            if let Some(p) = wr.upgrade() {
+                p.hold_release();
             }
         });
         self.area.add_controller(click);
@@ -1267,9 +1287,11 @@ impl Player {
         self.segments.borrow_mut().clear();
         self.seg_bar.borrow_mut().clear();
         self.seek.set_segments(Vec::new());
+        self.seek.set_chapters(Vec::new());
         self.seek.set_state(0.0, 0.0, 0.0);
         self.set_highlight_visible(false);
         self.seek.set_draft(None);
+        self.seek.set_storyboard(None);
         self.notice.set_reveal_child(false);
         self.error_box.set_visible(false);
         self.spinner.set_visible(true);
@@ -1633,6 +1655,7 @@ impl Player {
         self.update_audio_filter();
         self.set_captions(streams.captions.clone(), false);
         self.set_qualities(&streams.heights, streams.height);
+        self.seek.set_storyboard(streams.storyboard.clone());
         let video = self.shows_video() && self.mpv.has_render_context();
         self.mpv.set_str("vid", if video { "auto" } else { "no" });
         let mut opts = Vec::new();
@@ -1914,6 +1937,45 @@ impl Player {
         self.update_mode();
     }
 
+    /// A click on the video or the spacebar went down: kept down, the video
+    /// plays at double speed until `hold_release`.
+    pub fn hold_press(self: &Rc<Self>) {
+        if self.pressing.replace(true) {
+            return; // key repeat
+        }
+        let w = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+            let Some(p) = w.upgrade() else { return };
+            p.hold_timer.take();
+            if p.current.borrow().is_none() {
+                return;
+            }
+            p.held.set(Some((p.speed.get(), p.paused.get())));
+            p.mpv.set_f64("speed", 2.0);
+            p.mpv.set_bool("pause", false);
+        });
+        if let Some(old) = self.hold_timer.replace(Some(id)) {
+            old.remove();
+        }
+    }
+
+    /// The press ended. True for a tap (the caller pauses or plays); a hold
+    /// goes back to the speed and pause state from before.
+    pub fn hold_release(&self) -> bool {
+        if !self.pressing.replace(false) {
+            return false;
+        }
+        if let Some(id) = self.hold_timer.take() {
+            id.remove();
+            return true;
+        }
+        if let Some((speed, paused)) = self.held.take() {
+            self.mpv.set_f64("speed", speed);
+            self.mpv.set_bool("pause", paused);
+        }
+        false
+    }
+
     pub fn toggle_pause(&self) {
         if self.current.borrow().is_none() {
             return;
@@ -2115,6 +2177,13 @@ impl Player {
 
     /// Updates the title once full video details arrive.
     /// The video's details arrived: its full title and channel.
+    /// Chapter marks on the seek bar, if `id` is still playing.
+    pub fn set_chapters(&self, id: &str, chapters: &[crate::api::models::Chapter]) {
+        if self.current_id().as_deref() == Some(id) {
+            self.seek.set_chapters(chapters.iter().map(|c| (c.start, c.title.clone())).collect());
+        }
+    }
+
     pub fn set_details(&self, id: &str, title: &str, channel: &str) {
         {
             let mut current = self.current.borrow_mut();

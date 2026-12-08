@@ -820,7 +820,23 @@ pub fn parse_next(root: &Value, opts: Opts) -> VideoDetails {
         d.related = parse_feed_from(sec, opts);
         d.related.chips.clear();
     }
+    d.chapters = parse_chapters(root);
     d
+}
+
+/// The chapters from the player bar's markers (description or auto chapters).
+fn parse_chapters(root: &Value) -> Vec<Chapter> {
+    let Some(list) = root.get("playerOverlays").and_then(|o| find_first(o, "chapters")).and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|c| {
+            let c = c.get("chapterRenderer")?;
+            Some(Chapter {
+                start: c.get("timeRangeStartMillis")?.as_f64()? / 1000.0,
+                title: c.get("title").and_then(text).unwrap_or_default(),
+                thumbnail: c.get("thumbnail").and_then(|t| best_thumb(t, 160)),
+            })
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1192,6 +1208,18 @@ mod tests {
         assert_eq!(p.owner.as_deref(), Some("YouTube"));
         assert_eq!(p.items[0].channel_id.as_deref(), Some("UCx"));
         assert_eq!(p.items[0].duration.as_deref(), Some("3:00"));
+    }
+
+    #[test]
+    fn chapters() {
+        let ch = |ms: u64, t: &str| serde_json::json!({"chapterRenderer": {"title": {"simpleText": t}, "timeRangeStartMillis": ms,
+            "thumbnail": {"thumbnails": [{"url": "s", "width": 168}, {"url": "l", "width": 336}]}}});
+        let v = serde_json::json!({"playerOverlays": {"playerOverlayRenderer": {"x": {"markersMap": [
+            {"key": "ANIMATION_ANNOTATION_MARKERS", "value": {"markers": []}},
+            {"key": "DESCRIPTION_CHAPTERS", "value": {"chapters": [ch(0, "Intro"), ch(90500, "Main")]}}]}}}});
+        let c = parse_next(&v, Opts { hide_shorts: false }).chapters;
+        assert_eq!(c.len(), 2);
+        assert_eq!((c[1].start, c[1].title.as_str(), c[1].thumbnail.as_deref()), (90.5, "Main", Some("s")));
     }
 
     #[test]
