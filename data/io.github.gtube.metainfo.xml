@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centers (GNOME Software, Discover) show for the Flatpak. -->
+<component type="desktop-application">
+  <id>io.github.gtube</id>
+  <name>GTube</name>
+  <summary>Watch YouTube with SponsorBlock, Return YouTube Dislike and downloads</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.cuckcoded">
+    <name>cuckcoded</name>
+  </developer>
+  <description>
+    <p>A native GTK4 and libadwaita client for YouTube and YouTube Music.</p>
+    <ul>
+      <li>Sign in to get your home feed, subscriptions, history, playlists, Watch later and liked videos; several accounts</li>
+      <li>No video ads, promoted results or Shorts</li>
+      <li>SponsorBlock: skip or mark segments, jump to highlights, submit your own</li>
+      <li>Return YouTube Dislike counts</li>
+      <li>Chapters, subtitles with automatic translation, and frame previews on the seek bar</li>
+      <li>Queues, miniplayer, theater mode, fullscreen and audio-only mode</li>
+      <li>Downloads of videos, audio and whole playlists</li>
+      <li>YouTube Music mode with synced lyrics and an immersive view</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.gtube.desktop</launchable>
+  <url type="homepage">https://github.com/cuckcoded/gtube</url>
+  <url type="bugtracker">https://github.com/cuckcoded/gtube/issues</url>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/cuckcoded/gtube/main/images/image3.png</image>
+      <caption>Watching a video</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/cuckcoded/gtube/main/images/image1.png</image>
+      <caption>Trending</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/cuckcoded/gtube/main/images/image2.png</image>
+      <caption>YouTube Music home</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/cuckcoded/gtube/main/images/image4.png</image>
+      <caption>Music immersive view with lyrics</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.5.0" date="2026-12-12">
+      <description>
+        <p>Chapters, seek bar previews, and a Flatpak with Google sign-in.</p>
+      </description>
+    </release>
+  </releases>
+</component>

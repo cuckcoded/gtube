@@ -1,8 +1,7 @@
 name: Build
 
-# Builds GTube for Linux (AppImage), Windows (installer .exe and a portable
-# .zip) and macOS (app bundle, Apple Silicon). Every run keeps the packages
-# as artifacts; pushing a tag like v0.2.0 also publishes them as a release.
+# Builds GTube for Linux as an AppImage and a Flatpak bundle. Every run keeps
+# them as artifacts; pushing a tag like v0.2.0 also publishes them as a release.
 
 on:
   push:
@@ -20,8 +19,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The packages have no WebKit sign-in window (WebKitGTK can't be bundled
-  # sensibly); signing in works by importing from a browser or a cookies.txt.
+  # The AppImage has no WebKit sign-in window (WebKitGTK can't be bundled
+  # sensibly; the Flatpak gets it from the GNOME runtime); signing in works by
+  # importing from a browser or a cookies.txt.
   FEATURES: --no-default-features
 
 jobs:
@@ -59,81 +59,34 @@ jobs:
           path: build/GTube-x86_64.AppImage
           if-no-files-found: error
 
-  macos:
-    name: macOS (app bundle)
-    runs-on: macos-latest
+  flatpak:
+    name: Linux (Flatpak)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged # flatpak-builder's sandbox
     steps:
       - uses: actions/checkout@v5
-      - name: Install build dependencies
-        run: brew install --quiet gtk4 libadwaita mpv adwaita-icon-theme librsvg dylibbundler pkgconf
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Test
-        run: cargo test --locked $FEATURES
       - name: Build
-        run: cargo build --release --locked $FEATURES
-      - name: Package
-        run: packaging/macos/bundle.sh
-      - name: Smoke test
-        # Loads every bundled library; Homebrew's copies are hidden first.
         run: |
-          brew unlink gtk4 libadwaita mpv
-          build/GTube.app/Contents/MacOS/gtube --version
+          flatpak-builder --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
+            --state-dir=build/flatpak-state --repo=build/flatpak-repo \
+            build/flatpak packaging/flatpak/io.github.gtube.yml
+      - name: Bundle
+        # The runtime repository lets `flatpak install` fetch the GNOME runtime.
+        run: |
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            build/flatpak-repo build/GTube-x86_64.flatpak io.github.gtube
       - uses: actions/upload-artifact@v4
         with:
-          name: GTube-macos-arm64
-          path: build/GTube-macos-arm64.zip
-          if-no-files-found: error
-
-  windows:
-    name: Windows (installer and zip)
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            git unzip zip
-          pacboy: >-
-            rust:p gcc:p pkgconf:p gtk4:p libadwaita:p mpv:p
-            adwaita-icon-theme:p librsvg:p imagemagick:p
-      - name: Test
-        run: cargo test --locked $FEATURES
-      - name: Build
-        run: cargo build --release --locked $FEATURES
-      - name: Package
-        run: packaging/windows/package.sh
-      - name: Smoke test
-        # With MSYS2 off the PATH, every DLL must come from the package.
-        run: env PATH=/usr/bin build/GTube/bin/gtube.exe --version
-      - name: Installer
-        shell: pwsh
-        run: |
-          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress
-            $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" | Select-Object -First 1
-          }
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-          & $iscc.FullName "/DAppVersion=$version" packaging\windows\gtube.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GTube-windows-x86_64
-          path: |
-            build/GTube-setup-x86_64.exe
-            build/GTube-windows-x86_64.zip
+          name: GTube-linux-x86_64-flatpak
+          path: build/GTube-x86_64.flatpak
           if-no-files-found: error
 
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos, windows]
+    needs: [linux, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write

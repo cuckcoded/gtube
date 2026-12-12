@@ -37,13 +37,12 @@ A native GTK4 / libadwaita YouTube client written in Rust.
 
 ## Download
 
-Builds for Linux, Windows and macOS come from GitHub Actions (`.github/workflows/build.yml`): every run keeps them as artifacts, and tagged versions (`v*`) are published as releases.
+The Linux packages come from GitHub Actions (`.github/workflows/build.yml`): every run keeps them as artifacts, and tagged versions (`v*`) are published as releases.
 
-- **Linux:** `GTube-x86_64.AppImage`. Make it executable and run it. It needs glibc 2.41 or newer (Debian 13, Ubuntu 25.04, Fedora 42, Arch, or newer).
-- **Windows:** `GTube-setup-x86_64.exe` installs it (for you, or for everyone); `GTube-windows-x86_64.zip` is the same thing as a folder you can run from anywhere (`GTube\bin\gtube.exe`).
-- **macOS (Apple Silicon):** `GTube-macos-arm64.zip` holds `GTube.app`. It isn't notarized, so open it with right-click → Open the first time, or run `xattr -dr com.apple.quarantine GTube.app`.
+- **Flatpak:** `GTube-x86_64.flatpak`. Install it with `flatpak install --user GTube-x86_64.flatpak`; Flatpak fetches the GNOME runtime it needs from Flathub. It has the "Sign in with Google" window, and keeps its own settings and accounts in `~/.var/app/io.github.gtube/`.
+- **AppImage:** `GTube-x86_64.AppImage`. Make it executable and run it. It needs glibc 2.41 or newer (Debian 13, Ubuntu 25.04, Fedora 42, Arch, or newer).
 
-The packages include GTK, libmpv, yt-dlp and deno. A yt-dlp installed on the system is used instead when there is one, since it's usually more up to date. Not included: ffmpeg (downloads need it to merge and convert; the Music visualizer needs it too and doesn't work on Windows) and the "Sign in with Google" window: sign in from your browser or with a cookies.txt file instead.
+Both include libmpv, yt-dlp and deno (the AppImage also GTK). The AppImage uses a yt-dlp installed on the system instead when there is one, since it's usually more up to date; the Flatpak always uses its own, from when it was built. Not included: ffmpeg (downloads need it to merge and convert; the Music visualizer needs it too). The AppImage has no "Sign in with Google" window: sign in from your browser or with a cookies.txt file instead.
 
 ## Requirements
 
@@ -145,7 +144,7 @@ GTUBE_MUSIC_FIXTURES=/path/to/responses cargo test music_fixtures -- --nocapture
 
 Layout: `src/api` (InnerTube client, parsers, SponsorBlock/RYD; `music.rs` is YouTube Music), `src/extract.rs` (yt-dlp), `src/mpv.rs` (libmpv FFI, OpenGL render API), `src/ui` (pages and widgets; `ui/music/` is Music mode).
 
-Packaging lives in `packaging/`: `linux/appimage.sh`, `macos/bundle.sh`, `windows/package.sh` and `windows/gtube.iss` (Inno Setup), plus `fetch-tools.sh` for the bundled yt-dlp and deno. Each script's header lists what it needs; the workflow runs them.
+Packaging lives in `packaging/`: `flatpak/io.github.gtube.yml` (how to build it locally is at its top), `linux/appimage.sh`, `macos/bundle.sh`, `windows/package.sh` and `windows/gtube.iss` (Inno Setup), plus `fetch-tools.sh` for the bundled yt-dlp and deno. Each script's header lists what it needs; the workflow builds the Flatpak and the AppImage (the macOS and Windows scripts aren't built in CI any more).
 
 `GTUBE_MPV_AO` overrides mpv's audio output (e.g. `null` for headless tests). `GTUBE_SPONSORBLOCK_API` points SponsorBlock lookups and submissions at another server (e.g. a local one, to try submitting without touching the real database). `GTUBE_STATS_DRY_RUN=1` writes the watch-history reports to the log instead of sending them (also when signed out), see `src/api/stats.rs`. The visualizer's levels pass through a FIFO in `$XDG_RUNTIME_DIR` (`gtube-spectrum-<pid>`, removed on exit); see `src/ui/music/spectrum.rs`.
 
