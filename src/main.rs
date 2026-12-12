@@ -1,6 +1,3 @@
-// A GUI program: no console window on Windows.
-#![cfg_attr(windows, windows_subsystem = "windows")]
-
 mod api;
 mod bundle;
 mod config;
@@ -145,6 +142,7 @@ fn main() -> glib::ExitCode {
     });
     app.connect_startup(|app| {
         log::open_file();
+        bundle::update_tools();
         // Ctrl+Q closes the window the normal way, so the "downloads still
         // running" confirmation still applies.
         let quit = gio::SimpleAction::new("quit", None);

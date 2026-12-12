@@ -70,6 +70,9 @@ pub struct Session {
     pub music_bootstrapped: bool,
     /// The player script's signature timestamp (youtube.com's `STS`).
     pub sts: Option<u64>,
+    /// Goes up whenever the cookies change (another account), so answers
+    /// for the previous one can be told apart.
+    pub generation: u64,
 }
 
 pub struct Client {
@@ -124,6 +127,15 @@ impl PlaylistEdit {
     }
 }
 
+/// Random bytes from the kernel (GLib's generator if that fails).
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut buf = [0u8; N];
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf)).is_err() {
+        buf.iter_mut().for_each(|b| *b = gtk::glib::random_int_range(0, 256) as u8);
+    }
+    buf
+}
+
 fn ytcfg_value(html: &str, key: &str) -> Option<String> {
     let re = regex::Regex::new(&format!(r#""{key}"\s*:\s*("(?:[^"\\]|\\.)*"|true|false|-?\d+)"#)).ok()?;
     let raw = re.captures(html)?.get(1)?.as_str();
@@ -167,6 +179,7 @@ impl Client {
                 music_client_version: MUSIC_FALLBACK_CLIENT_VERSION.into(),
                 music_bootstrapped: false,
                 sts: None,
+                generation: 0,
             }),
         }
     }
@@ -183,6 +196,10 @@ impl Client {
         self.session.read().unwrap().logged_in
     }
 
+    pub fn generation(&self) -> u64 {
+        self.session.read().unwrap().generation
+    }
+
     pub fn set_cookies(&self, mut jar: CookieJar) {
         if jar.get("www.youtube.com", "SOCS").is_none() {
             jar.set(".youtube.com", "SOCS", "CAI");
@@ -190,6 +207,7 @@ impl Client {
         let mut s = self.session.write().unwrap();
         s.logged_in = jar.has_login();
         s.cookies = jar;
+        s.generation += 1;
         s.user_session_id = None;
         s.delegated_session_id = None;
         s.session_index = "0".into();
@@ -204,9 +222,9 @@ impl Client {
     /// Loads youtube.com once to learn the current client version, visitor
     /// id and account session ids, exactly like the website bootstraps itself.
     pub async fn bootstrap(&self) -> Result<()> {
-        let (cookie, hl) = {
+        let (cookie, hl, generation) = {
             let s = self.session.read().unwrap();
-            (s.cookies.header_for("www.youtube.com"), s.hl.clone())
+            (s.cookies.header_for("www.youtube.com"), s.hl.clone(), s.generation)
         };
         let html = self
             .http
@@ -218,6 +236,10 @@ impl Client {
             .text()
             .await?;
         let mut s = self.session.write().unwrap();
+        // Another account was picked meanwhile: these ids are not its.
+        if s.generation != generation {
+            return Ok(());
+        }
         if let Some(v) = ytcfg_value(&html, "INNERTUBE_CLIENT_VERSION") {
             s.client_version = v;
         }

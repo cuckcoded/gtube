@@ -102,8 +102,6 @@ modules:
         skip:
           - flatpak
           - linux
-          - macos
-          - windows
 
   - name: gtube
     buildsystem: simple

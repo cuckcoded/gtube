@@ -200,7 +200,13 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     let mut s = SETTINGS.write().unwrap();
     f(&mut s);
     if let Ok(t) = serde_json::to_string_pretty(&*s) {
-        let _ = std::fs::write(config_dir().join("settings.json"), t);
+        // Replaced whole, so a crash mid-write can't leave it empty (and
+        // every account forgotten).
+        let path = config_dir().join("settings.json");
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, t).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
     }
 }
 
@@ -247,8 +253,7 @@ pub fn add_account(jar: &crate::api::cookies::CookieJar) -> std::io::Result<()> 
     std::fs::create_dir_all(path.parent().unwrap())?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
-    // Only readable by you (Windows and macOS keep the profile private anyway).
-    #[cfg(unix)]
+    // Only readable by you.
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     opts.open(&path)?.write_all(jar.to_netscape().as_bytes())?;
     update(|s| {

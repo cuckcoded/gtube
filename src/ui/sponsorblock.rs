@@ -80,14 +80,7 @@ fn user_id() -> String {
     if id.len() >= 32 {
         return id;
     }
-    let mut buf = [0u8; 24];
-    let random = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf));
-    if random.is_err() {
-        for b in buf.iter_mut() {
-            *b = gtk::glib::random_int_range(0, 256) as u8;
-        }
-    }
-    let id = hex::encode(buf);
+    let id = hex::encode(crate::api::random_bytes::<24>());
     config::update(|c| c.sb_user_id = id.clone());
     id
 }

@@ -107,12 +107,11 @@ pub struct Request {
     pub cookies: Option<PathBuf>,
 }
 
-/// yt-dlp from PATH (which ends with the copy bundled in GTube's packages).
+/// yt-dlp from PATH (which ends with the packages' own copies; see bundle.rs).
 pub fn find_ytdlp() -> Option<String> {
-    let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
-            .map(|p| p.join(name))
+            .map(|p| p.join("yt-dlp"))
             .find(|p| p.is_file())
             .map(|p| p.to_string_lossy().into_owned())
     })

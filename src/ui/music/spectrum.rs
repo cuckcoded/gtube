@@ -77,7 +77,6 @@ fn fifo_path() -> Option<PathBuf> {
 }
 
 /// Creates the named pipe the levels arrive through.
-#[cfg(unix)]
 fn open_fifo(path: &std::path::Path) -> Option<std::fs::File> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
@@ -93,12 +92,6 @@ fn open_fifo(path: &std::path::Path) -> Option<std::fs::File> {
             None
         }
     }
-}
-
-/// Named pipes are a Unix thing: elsewhere there's no visualizer.
-#[cfg(not(unix))]
-fn open_fifo(_: &std::path::Path) -> Option<std::fs::File> {
-    None
 }
 
 /// Parses `ametadata` output: a "frame:N pts:P pts_time:T" line, then one

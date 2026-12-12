@@ -969,6 +969,7 @@ impl Shell {
         self.set_account(None);
         self.music.start_session();
         let w = Rc::downgrade(self);
+        let generation = api::client().generation();
         runtime::spawn_local(async move {
             let res = runtime::run(async move {
                 let c = api::client();
@@ -977,6 +978,12 @@ impl Shell {
             })
             .await;
             let Some(s) = w.upgrade() else { return };
+            // Another account was picked meanwhile; its own start follows.
+            // (Naming the new one after this answer would delete the old one
+            // as a duplicate.)
+            if api::client().generation() != generation {
+                return;
+            }
             match res {
                 Ok(acc) => s.set_account(acc),
                 Err(e) => {

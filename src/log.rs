@@ -62,7 +62,6 @@ pub fn open_file() {
     let _ = std::fs::rename(&p, p.with_extension("log.1"));
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).append(true);
-    #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     if let Ok(f) = opts.open(&p)
         && let Ok(mut s) = SINK.lock()

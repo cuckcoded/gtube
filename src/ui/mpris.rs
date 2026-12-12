@@ -1,8 +1,7 @@
 //! MPRIS: lets the desktop see and control what is playing (GNOME's and
 //! KDE's media controls, media keys, playerctl).
 //!
-//! The objects live on the application's own D-Bus connection, so where
-//! there is none (Windows, macOS) this does nothing.
+//! The objects live on the application's own D-Bus connection.
 
 use super::music::Repeat;
 use crate::api::parse;

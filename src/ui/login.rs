@@ -113,7 +113,12 @@ fn browser_import() {
 }
 
 fn run_browser_import(spec: String) {
-    let tmp = config::config_dir().join("import-cookies.tmp");
+    // yt-dlp dumps the browser's cookies for every site, readable by all, so
+    // they go in a folder only you can open. (Older versions used this file.)
+    let _ = std::fs::remove_file(config::config_dir().join("import-cookies.tmp"));
+    let dir = config::config_dir().join("import");
+    let _ = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir);
+    let tmp = dir.join("cookies.tmp");
     let _ = std::fs::remove_file(&tmp);
     // Without a URL yt-dlp exits with an error, but it still writes the
     // cookie jar to --cookies on the way out.

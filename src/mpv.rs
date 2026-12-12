@@ -1,11 +1,8 @@
-// Complete binding of the parts of the libmpv API we use; not every
-// constant/variant is referenced.
-#![allow(dead_code)]
 //! Small hand-written binding to libmpv's client and OpenGL render API.
 //!
-//! mpv handles the hard parts of playback: it runs yt-dlp (via its builtin
-//! ytdl_hook) to resolve the stream URLs, merges the separate DASH audio and
-//! video streams, and renders frames into the GtkGLArea framebuffer we hand it.
+//! mpv handles the hard parts of playback: it plays the stream URLs yt-dlp
+//! found (see extract.rs), joins the separate DASH audio and video streams,
+//! and renders frames into the GtkGLArea framebuffer we hand it.
 
 #![allow(non_camel_case_types)]
 
@@ -99,18 +96,14 @@ unsafe extern "C" {
     fn mpv_render_context_free(ctx: *mut mpv_render_context);
 }
 
-// libgtk-4 exports both backends' accessors on Linux (only there); we
-// only call the matching one.
-#[cfg(not(any(windows, target_os = "macos")))]
+// libgtk-4 exports both backends' accessors; we only call the matching one.
 unsafe extern "C" {
     fn gdk_wayland_display_get_wl_display(display: *mut c_void) -> *mut c_void;
     fn gdk_x11_display_get_xdisplay(display: *mut c_void) -> *mut c_void;
 }
 
 const FORMAT_NONE: c_int = 0;
-const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
-const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
 
 const EVENT_NONE: c_int = 0;
@@ -130,23 +123,19 @@ const RENDER_PARAM_FLIP_Y: c_int = 4;
 const RENDER_PARAM_X11_DISPLAY: c_int = 8;
 const RENDER_PARAM_WL_DISPLAY: c_int = 9;
 
-pub const END_FILE_EOF: i32 = 0;
 pub const END_FILE_ERROR: i32 = 4;
 
 #[derive(Debug, Clone)]
 pub enum Value {
     None,
     Flag(bool),
-    Int(i64),
     Double(f64),
-    Str(String),
 }
 
 impl Value {
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Double(d) => Some(*d),
-            Value::Int(i) => Some(*i as f64),
             _ => None,
         }
     }
@@ -162,8 +151,6 @@ impl Value {
 pub enum Format {
     Flag,
     Double,
-    Int,
-    Str,
 }
 
 #[derive(Debug)]
@@ -198,7 +185,6 @@ unsafe extern "C" fn notify_cb(data: *mut c_void) {
 }
 
 /// The X11 or Wayland display, which lets mpv use zero-copy hardware decoding.
-#[cfg(not(any(windows, target_os = "macos")))]
 fn native_display(display: &gtk::gdk::Display) -> Option<mpv_render_param> {
     use gtk::glib::translate::ToGlibPtr;
     let raw: *mut gtk::gdk::ffi::GdkDisplay = display.to_glib_none().0;
@@ -211,12 +197,6 @@ fn native_display(display: &gtk::gdk::Display) -> Option<mpv_render_param> {
         }
     };
     (!data.is_null()).then_some(mpv_render_param { type_, data })
-}
-
-/// Windows and macOS: mpv needs no display handle there.
-#[cfg(any(windows, target_os = "macos"))]
-fn native_display(_: &gtk::gdk::Display) -> Option<mpv_render_param> {
-    None
 }
 
 impl Mpv {
@@ -348,8 +328,6 @@ impl Mpv {
         let f = match format {
             Format::Flag => FORMAT_FLAG,
             Format::Double => FORMAT_DOUBLE,
-            Format::Int => FORMAT_INT64,
-            Format::Str => FORMAT_STRING,
         };
         unsafe { mpv_observe_property(self.handle, 0, cstr(name).as_ptr(), f) };
     }
@@ -380,11 +358,6 @@ impl Mpv {
                         let value = match d.format {
                             FORMAT_FLAG => Value::Flag(*(d.data as *const c_int) != 0),
                             FORMAT_DOUBLE => Value::Double(*(d.data as *const f64)),
-                            FORMAT_INT64 => Value::Int(*(d.data as *const i64)),
-                            FORMAT_STRING => {
-                                let p = *(d.data as *const *const c_char);
-                                Value::Str(if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() })
-                            }
                             FORMAT_NONE | _ => Value::None,
                         };
                         Event::Property { name, value }
@@ -419,22 +392,11 @@ pub mod gl {
     type GetCurrent = unsafe extern "C" fn() -> *mut c_void;
     type GetIntegerv = unsafe extern "C" fn(u32, *mut c_int);
 
-    static MODE: AtomicU8 = AtomicU8::new(0); // 1 = EGL, 2 = the platform's own (GLX, WGL, CGL)
+    static MODE: AtomicU8 = AtomicU8::new(0); // 1 = EGL, 2 = GLX
     static EGL: OnceLock<Option<libloading::Library>> = OnceLock::new();
     static NATIVE: OnceLock<Option<libloading::Library>> = OnceLock::new();
 
-    #[cfg(windows)]
-    const EGL_LIB: &str = "libEGL.dll";
-    #[cfg(target_os = "macos")]
-    const EGL_LIB: &str = "libEGL.dylib";
-    #[cfg(not(any(windows, target_os = "macos")))]
     const EGL_LIB: &str = "libEGL.so.1";
-
-    #[cfg(windows)]
-    const NATIVE_LIB: &str = "opengl32.dll";
-    #[cfg(target_os = "macos")]
-    const NATIVE_LIB: &str = "/System/Library/Frameworks/OpenGL.framework/OpenGL";
-    #[cfg(not(any(windows, target_os = "macos")))]
     const NATIVE_LIB: &str = "libGL.so.1";
 
     fn egl() -> Option<&'static libloading::Library> {
@@ -453,38 +415,11 @@ pub mod gl {
         MODE.store(if is_egl { 1 } else { 2 }, Ordering::Relaxed);
     }
 
-    /// A function exported by the GL library itself.
-    fn exported(lib: &libloading::Library, name: *const c_char) -> *mut c_void {
-        let name = unsafe { CStr::from_ptr(name) }.to_bytes_with_nul();
-        unsafe { lib.get::<unsafe extern "C" fn()>(name).map(|f| *f as *mut c_void).unwrap_or(ptr::null_mut()) }
-    }
-
     fn native_proc(name: *const c_char) -> *mut c_void {
         let Some(lib) = native() else { return ptr::null_mut() };
-        #[cfg(windows)]
-        {
-            // wglGetProcAddress only knows extensions and GL > 1.1 (and
-            // returns small sentinel values for the rest); GL 1.1 itself is
-            // exported by opengl32.dll.
-            let wgl = unsafe { lib.get::<GetProc>(b"wglGetProcAddress\0").ok().map(|f| *f) };
-            let p = wgl.map(|f| unsafe { f(name) }).unwrap_or(ptr::null_mut());
-            if !matches!(p as isize, -1..=3) {
-                return p;
-            }
-            exported(lib, name)
-        }
-        #[cfg(target_os = "macos")]
-        {
-            // CGL has no lookup function: everything is exported.
-            exported(lib, name)
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            let _ = exported;
-            match unsafe { lib.get::<GetProc>(b"glXGetProcAddressARB\0").ok().map(|f| *f) } {
-                Some(f) => unsafe { f(name) },
-                None => ptr::null_mut(),
-            }
+        match unsafe { lib.get::<GetProc>(b"glXGetProcAddressARB\0").ok().map(|f| *f) } {
+            Some(f) => unsafe { f(name) },
+            None => ptr::null_mut(),
         }
     }
 

@@ -138,3 +138,22 @@ pub fn now_secs() -> i64 {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn netscape_round_trip() {
+        let file = "# Netscape HTTP Cookie File\n\
+                    .youtube.com\tTRUE\t/\tTRUE\t0\tPREF\tf6=8\n\
+                    #HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tabc/def\r\n\
+                    .youtube.com\tTRUE\t/\tTRUE\t1\tOLD\tgone\n\
+                    .notyoutube.com\tTRUE\t/\tTRUE\t0\tX\ty\n";
+        for jar in [CookieJar::parse_netscape(file), CookieJar::parse_netscape(&CookieJar::parse_netscape(file).to_netscape())] {
+            assert!(jar.has_login());
+            assert!(jar.cookies.iter().any(|c| c.name == "SAPISID" && c.http_only));
+            assert_eq!(jar.header_for("www.youtube.com"), "PREF=f6=8; SAPISID=abc/def");
+        }
+    }
+}

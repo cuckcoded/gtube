@@ -11,6 +11,15 @@ type Callback = Box<dyn FnOnce(&gdk::Texture)>;
 thread_local! {
     static CACHE: RefCell<HashMap<String, gdk::Texture>> = RefCell::new(HashMap::new());
     static PENDING: RefCell<HashMap<String, Vec<Callback>>> = RefCell::new(HashMap::new());
+    /// Decoded size of what CACHE holds.
+    static BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Emptied past this (a few hundred feed thumbnails).
+const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+fn size(t: &gdk::Texture) -> usize {
+    t.width() as usize * t.height() as usize * 4
 }
 
 static LIMIT: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(8));
@@ -45,10 +54,14 @@ pub fn load(url: &str, f: impl FnOnce(&gdk::Texture) + 'static) {
         let callbacks = PENDING.with_borrow_mut(|p| p.remove(&url)).unwrap_or_default();
         if let Ok(tex) = res {
             CACHE.with_borrow_mut(|c| {
-                if c.len() > 1500 {
+                if BYTES.get() > MAX_BYTES {
                     c.clear();
+                    BYTES.set(0);
                 }
-                c.insert(url, tex.clone());
+                BYTES.set(BYTES.get() + size(&tex));
+                if let Some(old) = c.insert(url, tex.clone()) {
+                    BYTES.set(BYTES.get().saturating_sub(size(&old)));
+                }
             });
             for cb in callbacks {
                 cb(&tex);
@@ -59,7 +72,11 @@ pub fn load(url: &str, f: impl FnOnce(&gdk::Texture) + 'static) {
 
 /// Drops `urls` from the cache (big images only needed for a while).
 pub fn forget(urls: &[String]) {
-    CACHE.with_borrow_mut(|c| urls.iter().for_each(|u| drop(c.remove(u))));
+    CACHE.with_borrow_mut(|c| {
+        for t in urls.iter().filter_map(|u| c.remove(u)) {
+            BYTES.set(BYTES.get().saturating_sub(size(&t)));
+        }
+    });
 }
 
 pub fn picture(pic: &gtk::Picture, url: &str) {

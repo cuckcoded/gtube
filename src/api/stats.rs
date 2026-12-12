@@ -137,14 +137,7 @@ fn secs(t: f64) -> String {
 /// A random client playback nonce, the id of one view.
 fn nonce() -> String {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
-    let mut buf = [0u8; 16];
-    let random = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf));
-    if random.is_err() {
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        for (i, b) in buf.iter_mut().enumerate() {
-            *b = (seed >> ((i % 8) * 8)) as u8 ^ (i as u8).wrapping_mul(37);
-        }
-    }
+    let buf: [u8; 16] = super::random_bytes();
     buf.iter().map(|b| ALPHABET[(b & 63) as usize] as char).collect()
 }
 
