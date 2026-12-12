@@ -49,6 +49,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.5.1" date="2026-12-12">
+      <description>
+        <p>yt-dlp in the Flatpak updates itself, and fixes for account switching and browser sign-in.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-12">
       <description>
         <p>Chapters, seek bar previews, and a Flatpak with Google sign-in.</p>
